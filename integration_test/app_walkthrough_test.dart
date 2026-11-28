@@ -33,10 +33,28 @@ void main() {
       }
     }
 
+    // Achievement cards and the session countdown sit on top of the screen
+    // the step opened; tap them away like a user would before the screenshot.
+    Future<void> clearOverlays() async {
+      for (var i = 0; i < 4; i++) {
+        final award = find.text(t.awardNice);
+        final countdown = find.text(t.countdownSkip);
+        if (award.evaluate().isNotEmpty) {
+          await tester.tap(award.first, warnIfMissed: false);
+        } else if (countdown.evaluate().isNotEmpty) {
+          await tester.tap(countdown.first, warnIfMissed: false);
+        } else {
+          return;
+        }
+        await settle(1200);
+      }
+    }
+
     Future<void> step(String name, Future<void> Function() body) async {
       try {
         await body();
         await settle();
+        await clearOverlays();
         final error = tester.takeException();
         if (error == null) {
           results.add('PASS $name');
