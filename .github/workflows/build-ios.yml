@@ -16,12 +16,8 @@ env:
 
 jobs:
   build:
-    name: Build unsigned IPA (spm ${{ matrix.spm }})
+    name: Build unsigned IPA
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        spm: ['on', 'off']
 
     steps:
       - name: Checkout
@@ -39,16 +35,23 @@ jobs:
           flutter --version
           xcodebuild -version
 
+      # app_settings only ships as a Swift package, so SwiftPM has to be on.
       - name: Enable Swift Package Manager
-        if: matrix.spm == 'on'
         run: flutter config --enable-swift-package-manager
-
-      - name: Disable Swift Package Manager
-        if: matrix.spm == 'off'
-        run: flutter config --no-enable-swift-package-manager
 
       - name: Install dependencies
         run: flutter pub get
+
+      # app_settings declares iOS 12 but links FlutterFramework, which needs
+      # iOS 13. Xcode rejects that, so raise the plugin's minimum in the cache.
+      - name: Raise app_settings minimum iOS version
+        shell: bash
+        run: |
+          f=$(find "$PUB_CACHE/hosted/pub.dev" -path "*/app_settings-*/ios/*/Package.swift" | head -1)
+          test -n "$f"
+          sed -i '' 's/\.iOS("12\.0")/.iOS("13.0")/' "$f"
+          grep -n 'iOS(' "$f"
+          grep -q '\.iOS("13.0")' "$f"
 
       # No signing certificate lives in this repo: the IPA is unsigned and meant
       # for sideloading (AltStore, Sideloadly, TrollStore…) or for re-signing
@@ -86,7 +89,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log-spm-${{ matrix.spm }}
+          name: build-log
           path: build.log
           if-no-files-found: warn
 
@@ -101,6 +104,6 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: gymmane-ios-unsigned-spm-${{ matrix.spm }}
+          name: gymmane-ios-unsigned
           path: build/ipa/GymMane-unsigned.ipa
           if-no-files-found: error
