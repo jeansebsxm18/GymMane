@@ -16,8 +16,12 @@ env:
 
 jobs:
   build:
-    name: Build unsigned IPA
+    name: Build unsigned IPA (spm ${{ matrix.spm }})
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        spm: ['on', 'off']
 
     steps:
       - name: Checkout
@@ -36,7 +40,12 @@ jobs:
           xcodebuild -version
 
       - name: Enable Swift Package Manager
+        if: matrix.spm == 'on'
         run: flutter config --enable-swift-package-manager
+
+      - name: Disable Swift Package Manager
+        if: matrix.spm == 'off'
+        run: flutter config --no-enable-swift-package-manager
 
       - name: Install dependencies
         run: flutter pub get
@@ -45,7 +54,41 @@ jobs:
       # for sideloading (AltStore, Sideloadly, TrollStore…) or for re-signing
       # with your own Apple account.
       - name: Build (no codesign)
-        run: flutter build ios --release --no-codesign
+        shell: bash
+        run: |
+          if ! flutter build ios --release --no-codesign -v > build.log 2>&1; then
+            echo "::group::Errors"
+            grep -nE "error:|Target Integrity|requires minimum platform|Error \(Xcode\)|Swift Compiler Error|Undefined symbol|ld: " build.log | cut -c1-600 | head -150 || true
+            echo "::endgroup::"
+            echo "::group::Tail"
+            tail -80 build.log | cut -c1-600
+            echo "::endgroup::"
+            exit 1
+          fi
+          tail -15 build.log
+
+      - name: Swift package diagnostics
+        if: always()
+        shell: bash
+        run: |
+          find -L ios/Flutter/ephemeral -maxdepth 6 -name Package.swift 2>/dev/null | while read -r f; do
+            echo "== $f"
+            grep -nE "platforms|\.iOS\(|FlutterFramework|name:" "$f" | head -20 || true
+          done
+          echo "== generated plugin package"
+          cat ios/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage/Package.swift 2>/dev/null || echo "none"
+          echo "== pbxproj package references"
+          grep -nE "XCLocalSwiftPackageReference|XCSwiftPackageProductDependency|productName = " ios/Runner.xcodeproj/project.pbxproj | head -30 || true
+          echo "== Podfile.lock"
+          cat ios/Podfile.lock 2>/dev/null | head -80 || echo "none"
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-spm-${{ matrix.spm }}
+          path: build.log
+          if-no-files-found: warn
 
       - name: Package IPA
         run: |
@@ -58,13 +101,6 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: gymmane-ios-unsigned
+          name: gymmane-ios-unsigned-spm-${{ matrix.spm }}
           path: build/ipa/GymMane-unsigned.ipa
           if-no-files-found: error
-
-      - name: Attach to release
-        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag }}
-          files: build/ipa/GymMane-unsigned.ipa
